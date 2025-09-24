@@ -1,0 +1,32 @@
+services:
+  service-java:
+    build:
+      context: ./service-java
+      dockerfile: Dockerfile
+    container_name: spring-boot-app
+    ports:
+      - "8080:8080"
+    environment:
+      - FLASK_URL=http://service-python:5050
+    depends_on:
+      - service-python
+    networks:
+      - app-network
+    # Le Dockerfile exécute mvn compile, mvn test, et mvn package durant le build
+    # Au démarrage, l'application est exécutée avec java -jar app.jar
+
+  service-python:
+    build:
+      context: ./service-python
+      dockerfile: Dockerfile
+    container_name: flask-app
+    ports:
+      - "5050:5050"
+    networks:
+      - app-network
+    # Le Dockerfile exécute python test_app.py durant le build
+    # Au démarrage, l'application est exécutée avec python app.py
+
+networks:
+  app-network:
+    driver: bridge

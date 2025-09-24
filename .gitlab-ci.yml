@@ -1,0 +1,155 @@
+stages:
+  - compile
+  - test
+  - quality
+  - infrastructure
+  - deploy
+
+variables:
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+java-compile:
+  stage: compile
+  image: maven:3.8-openjdk-17
+  cache:
+    paths:
+      - .m2/repository/
+  script:
+    - cd service-java
+    - mvn compile
+  artifacts:
+    paths:
+      - service-java/target/
+    expire_in: 1 hour
+
+python-compile:
+  stage: compile
+  image: python:3.9-slim
+  cache:
+    paths:
+      - .cache/pip
+  before_script:
+    - python -m pip install --upgrade pip
+  script:
+    - cd service-python
+    - pip install -r requirements.txt
+  artifacts:
+    paths:
+      - service-python/
+    expire_in: 1 hour
+
+java-test:
+  stage: test
+  image: maven:3.8-openjdk-17
+  cache:
+    paths:
+      - .m2/repository/
+  dependencies:
+    - java-compile
+  script:
+    - cd service-java
+    - mvn test
+
+python-test:
+  stage: test
+  image: python:3.9-slim
+  cache:
+    paths:
+      - .cache/pip
+  dependencies:
+    - python-compile
+  before_script:
+    - cd service-python
+    - pip install -r requirements.txt
+  script:
+    - python test_app.py
+
+sonarqube-analysis:
+  stage: quality
+  image: sonarsource/sonar-scanner-cli:latest
+  dependencies:
+    - java-compile
+    - python-compile
+    - java-test
+    - python-test
+  script:
+    # Analyse du code Java
+    - cd service-java
+    - >
+      sonar-scanner
+      -Dsonar.projectKey=${CI_PROJECT_NAME}-java
+      -Dsonar.projectName="Service Java"
+      -Dsonar.sources=src/main
+      -Dsonar.tests=src/test
+      -Dsonar.java.binaries=target/classes
+      -Dsonar.host.url=$SONAR_HOST_URL
+      -Dsonar.login=$SONAR_TOKEN
+    
+    # Analyse du code Python
+    - cd ../service-python
+    - >
+      sonar-scanner
+      -Dsonar.projectKey=${CI_PROJECT_NAME}-python
+      -Dsonar.projectName="Service Python"
+      -Dsonar.sources=.
+      -Dsonar.exclusions=test_*.py
+      -Dsonar.host.url=$SONAR_HOST_URL
+      -Dsonar.login=$SONAR_TOKEN
+  allow_failure: true  # La pipeline continue même si SonarQube détecte des problèmes
+
+deploy-terraform:
+  stage: infrastructure
+  image:
+    name: hashicorp/terraform:latest
+    entrypoint: [""]
+  variables:
+    ARM_SUBSCRIPTION_ID: $ARM_SUBSCRIPTION_ID
+    ARM_TENANT_ID: $ARM_TENANT_ID
+    ARM_CLIENT_ID: $ARM_CLIENT_ID
+    ARM_CLIENT_SECRET: $ARM_CLIENT_SECRET
+  script:
+    - cd terraform/
+    - terraform init
+    - terraform validate
+    - terraform plan
+    - terraform apply --auto-approve
+  artifacts:
+    paths:
+      - terraform/terraform.tfstate
+    expire_in: 1 week
+
+deploy-to-azure:
+  stage: deploy
+  # Utilise l'image Docker pour construire les images nécessaires
+  image: docker:20.10.16
+  services:
+    # Active Docker-in-Docker pour construire les images
+    - docker:20.10.16-dind
+  variables:
+    DOCKER_TLS_CERTDIR: "/certs" # nécessaire pour d-in-d, voir td gitlab
+    ACR_NAME: "devopsscenarioname62727"
+    JAVA_APP_NAME: "devopsscenarioapp62727"
+    PYTHON_APP_NAME: "devopsscenarioapp62727-python"
+  dependencies:
+    - java-compile
+    - python-compile
+    - deploy-terraform
+  before_script:
+    # https://stackoverflow.com/questions/51489359/docker-using-password-via-the-cli-is-insecure-use-password-stdin
+    - echo $DOCKER_PASSWORD | docker login $DOCKER_REGISTRY -u $DOCKER_USERNAME --password-stdin
+  script:
+    # Build et push de l'image Java
+    - cd service-java
+    - docker build -t ${ACR_NAME}.azurecr.io/java-service:latest .
+    - docker push ${ACR_NAME}.azurecr.io/java-service:latest
+    - cd ..
+    # Build et push de l'image Python
+    - cd service-python
+    - docker build -t ${ACR_NAME}.azurecr.io/python-service:latest .
+    - docker push ${ACR_NAME}.azurecr.io/python-service:latest
+    - cd ..
+    # Affichage des URLs des applications déployées
+    - |
+      echo "Application Java disponible à l'adresse: https://${JAVA_APP_NAME}.azurewebsites.net/proxy"
+      echo "API Python disponible à l'adresse: https://${PYTHON_APP_NAME}.azurewebsites.net/api/message"

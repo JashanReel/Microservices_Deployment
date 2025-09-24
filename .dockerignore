@@ -1,0 +1,29 @@
+# Git
+.git/
+.gitignore
+
+# Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.env
+
+# IDE
+.idea/
+.vscode/
+*.iws
+*.iml
+*.ipr
+
+# Docker
+.dockerignore
+
+# Documentation
+README.md
